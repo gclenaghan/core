@@ -4,15 +4,21 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, override
 
-from yoto_api import Capabilities, PlayerConfig, YotoPlayer, caps_for
+from yoto_api import Capabilities, PlayerConfig, YotoError, YotoPlayer, caps_for
 
-from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
+from homeassistant.components.switch import (
+    DOMAIN as SWITCH_DOMAIN,
+    SwitchEntity,
+    SwitchEntityDescription,
+)
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import YotoConfigEntry, YotoDataUpdateCoordinator
-from .entity import YotoConfigEntity
+from .entity import YotoAlarmEntity, YotoConfigEntity, setup_alarm_entities
 
 PARALLEL_UPDATES = 1
 
@@ -92,6 +98,9 @@ async def async_setup_entry(
 
     entry.async_on_unload(coordinator.async_add_listener(_add_players))
     _add_players()
+    setup_alarm_entities(
+        hass, entry, async_add_entities, SWITCH_DOMAIN, YotoAlarmSwitch
+    )
 
 
 class YotoSwitch(YotoConfigEntity, SwitchEntity):
@@ -125,3 +134,39 @@ class YotoSwitch(YotoConfigEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable the setting."""
         await self._async_set_config(**self.entity_description.write_fn(False))
+
+
+class YotoAlarmSwitch(YotoAlarmEntity, SwitchEntity):
+    """Representation of a Yoto player alarm switch."""
+
+    _attr_translation_key = "alarm"
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return whether the alarm is enabled."""
+        return alarm.enabled if (alarm := self.alarm) is not None else None
+
+    async def _async_set_enabled(self, enabled: bool) -> None:
+        """Enable or disable the alarm."""
+        async with self.coordinator.config_lock(self._player_id):
+            client = self.coordinator.client
+            try:
+                await client.set_alarm_enabled(self._player_id, self._index, enabled)
+                await client.update_player_info(self._player_id)
+            except YotoError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="config_update_failed",
+                ) from err
+            self.coordinator.async_update_listeners()
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable the alarm."""
+        await self._async_set_enabled(True)
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable the alarm."""
+        await self._async_set_enabled(False)

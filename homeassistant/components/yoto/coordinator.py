@@ -1,5 +1,7 @@
 """Coordinator for the Yoto integration."""
 
+import asyncio
+from collections import defaultdict
 from datetime import datetime
 from typing import override
 
@@ -44,6 +46,11 @@ class YotoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, YotoPlayer]]):
             auth=AsyncConfigEntryAuth(session),
         )
         self._subscribed_players: set[str] = set()
+        self._config_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    def config_lock(self, player_id: str) -> asyncio.Lock:
+        """Return the per-player lock serializing REST /config writes."""
+        return self._config_locks[player_id]
 
     @override
     async def _async_setup(self) -> None:
@@ -127,6 +134,7 @@ class YotoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, YotoPlayer]]):
             )
             if player_id is not None and player_id not in self.client.players:
                 device_registry.async_remove_device(device.id)
+                self._config_locks.pop(player_id, None)
 
     async def _async_load_library(self) -> None:
         """Load the card library and groups; failures only affect browsing."""

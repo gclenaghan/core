@@ -97,6 +97,9 @@
       }
     },
     "switch": {
+      "alarm": {
+        "name": "Alarm {index}"
+      },
       "bluetooth_pairing": {
         "name": "Bluetooth pairing"
       },
@@ -111,6 +114,9 @@
       }
     },
     "time": {
+      "alarm_time": {
+        "name": "Alarm {index} time"
+      },
       "day_mode_start": {
         "name": "Day mode start"
       },

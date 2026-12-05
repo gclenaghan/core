@@ -1,6 +1,7 @@
 """Fixtures for the Yoto integration tests."""
 
 from collections.abc import Generator
+from dataclasses import replace
 from datetime import UTC, datetime, time as dt_time
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -9,6 +10,7 @@ import jwt
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from yoto_api import (
+    Alarm,
     Card,
     CardInsertionState,
     Chapter,
@@ -21,6 +23,7 @@ from yoto_api import (
     PlayerInfo,
     PlayerStatus,
     Track,
+    YotoError,
     YotoPlayer,
 )
 
@@ -103,6 +106,22 @@ def _build_player() -> YotoPlayer:
             night_display_brightness=50,
             day_max_volume_limit=16,
             night_max_volume_limit=8,
+            alarms=[
+                Alarm(
+                    days_enabled="1111100",
+                    time=dt_time(7, 30),
+                    sound_id="card-alarm-1",
+                    volume=8,
+                    enabled=True,
+                ),
+                Alarm(
+                    days_enabled="0000011",
+                    time=dt_time(9, 0),
+                    sound_id="card-alarm-2",
+                    volume=4,
+                    enabled=False,
+                ),
+            ],
         ),
     )
     player.status = PlayerStatus(
@@ -165,6 +184,23 @@ def mock_yoto_client() -> Generator[MagicMock]:
         client.players = {PLAYER_ID: _build_player()}
         client.library = {CARD_ID: _build_card()}
         client.groups = {GROUP_ID: _build_group()}
+
+        async def _set_alarms(device_id: str, alarms: list[Alarm]) -> None:
+            if player := client.players.get(device_id):
+                player.info.config.alarms = list(alarms)
+
+        async def _set_alarm_enabled(device_id: str, index: int, enabled: bool) -> None:
+            if (player := client.players.get(device_id)) is None:
+                raise YotoError(f"Unknown device {device_id}")
+            alarms = player.info.config.alarms
+            if not 0 <= index < len(alarms):
+                raise YotoError(f"No alarm at index {index}")
+            updated = list(alarms)
+            updated[index] = replace(updated[index], enabled=enabled)
+            player.info.config.alarms = updated
+
+        client.set_alarms.side_effect = _set_alarms
+        client.set_alarm_enabled.side_effect = _set_alarm_enabled
         yield client
 
 

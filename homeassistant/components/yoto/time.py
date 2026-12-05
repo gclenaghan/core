@@ -1,19 +1,25 @@
 """Time platform for the Yoto integration."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import time
 from typing import override
 
-from yoto_api import PlayerConfig, YotoPlayer
+from yoto_api import PlayerConfig, YotoError, YotoPlayer
 
-from homeassistant.components.time import TimeEntity, TimeEntityDescription
+from homeassistant.components.time import (
+    DOMAIN as TIME_DOMAIN,
+    TimeEntity,
+    TimeEntityDescription,
+)
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import YotoConfigEntry, YotoDataUpdateCoordinator
-from .entity import YotoConfigEntity
+from .entity import YotoAlarmEntity, YotoConfigEntity, setup_alarm_entities
 
 PARALLEL_UPDATES = 1
 
@@ -71,6 +77,7 @@ async def async_setup_entry(
 
     entry.async_on_unload(coordinator.async_add_listener(_add_players))
     _add_players()
+    setup_alarm_entities(hass, entry, async_add_entities, TIME_DOMAIN, YotoAlarmTime)
 
 
 class YotoTime(YotoConfigEntity, TimeEntity):
@@ -99,3 +106,40 @@ class YotoTime(YotoConfigEntity, TimeEntity):
     async def async_set_value(self, value: time) -> None:
         """Update the configured time."""
         await self._async_set_config(**{self.entity_description.config_field: value})
+
+
+class YotoAlarmTime(YotoAlarmEntity, TimeEntity):
+    """Representation of a Yoto player alarm time."""
+
+    _attr_translation_key = "alarm_time"
+    unique_id_suffix = "_time"
+
+    @property
+    @override
+    def native_value(self) -> time | None:
+        """Return the configured alarm time."""
+        return alarm.time if (alarm := self.alarm) is not None else None
+
+    @override
+    async def async_set_value(self, value: time) -> None:
+        """Update the configured alarm time."""
+        async with self.coordinator.config_lock(self._player_id):
+            if (
+                player := self.coordinator.data.get(self._player_id)
+            ) is None or self._index >= len(player.info.config.alarms):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="config_update_failed",
+                )
+            alarms = list(player.info.config.alarms)
+            alarms[self._index] = replace(alarms[self._index], time=value)
+            client = self.coordinator.client
+            try:
+                await client.set_alarms(self._player_id, alarms)
+                await client.update_player_info(self._player_id)
+            except YotoError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="config_update_failed",
+                ) from err
+            self.coordinator.async_update_listeners()
